@@ -51,8 +51,9 @@ type Container struct {
 }
 
 type Config struct {
-	Exclude []int  `toml:"exclude"`
-	NoStart bool   `toml:"no_start"`
+	Exclude     []int `toml:"exclude"`
+	NoStart     bool  `toml:"no_start"`
+	Concurrency int   `toml:"concurrency"`
 }
 
 // ── Update commands (cache-free) ─────────────────────────────────────────────
@@ -497,8 +498,13 @@ func runContainer(
 	abortFlag *int32,
 	wg *sync.WaitGroup,
 	ctx context.Context,
+	sem chan struct{},
 ) {
 	defer wg.Done()
+
+	// Acquire semaphore slot before doing any real work
+	sem <- struct{}{}
+	defer func() { <-sem }()
 
 	if command == "" {
 		eventCh <- event{Kind: evUpdate, VMID: vmid, Status: StatusSkipped, Line: "no --update command for ostype '" + ostype + "'"}
@@ -589,9 +595,10 @@ func main() {
 	var (
 		configPath = flag.String("config", defaultConfigPath, "path to config file")
 		doUpdate   = flag.Bool("update", false, "run OS-appropriate update commands (no cache left behind)")
-		group      = flag.String("group", "", "only target containers of this OS type (e.g. alpine, debian)")
-		noStart    = flag.Bool("no-start", false, "skip stopped containers instead of starting them")
-		exclude    intList
+		group       = flag.String("group", "", "only target containers of this OS type (e.g. alpine, debian)")
+		noStart     = flag.Bool("no-start", false, "skip stopped containers instead of starting them")
+		concurrency = flag.Int("concurrency", 0, "max containers to run at once (0 = unlimited)")
+		exclude     intList
 	)
 	flag.Var(&exclude, "exclude", "comma-separated VMIDs to skip (repeatable)")
 	flag.Usage = func() {
@@ -615,6 +622,9 @@ func main() {
 	}
 	if len(exclude) == 0 {
 		exclude = cfg.Exclude
+	}
+	if *concurrency == 0 {
+		*concurrency = cfg.Concurrency
 	}
 
 	command := strings.Join(flag.Args(), " ")
@@ -721,6 +731,13 @@ func main() {
 	var failureMu sync.Mutex
 	var wg sync.WaitGroup
 
+	// Semaphore limits concurrent execution; 0 means unlimited
+	limit := *concurrency
+	if limit <= 0 || limit > len(containers) {
+		limit = len(containers)
+	}
+	sem := make(chan struct{}, limit)
+
 	// Launch goroutines
 	for _, ct := range containers {
 		wg.Add(1)
@@ -734,6 +751,7 @@ func main() {
 			&abortFlag,
 			&wg,
 			ctx,
+			sem,
 		)
 	}
 

@@ -96,10 +96,20 @@ pctx --exclude 101,105 --update
 pctx --no-start --update
 ```
 
+### Limit concurrency
+
+```bash
+# Run on at most 3 containers at a time
+pctx --concurrency 3 --update
+```
+
+By default all containers run simultaneously. Use `--concurrency` if you want to throttle
+how many are active at once — useful on nodes with many containers or limited I/O.
+
 ### Combine flags
 
 ```bash
-pctx --group debian --exclude 100 --update
+pctx --group debian --exclude 100 --concurrency 5 --update
 ```
 
 ## Failure handling
@@ -119,8 +129,9 @@ Only one failure is shown at a time. If multiple containers fail simultaneously,
 Create `/etc/pctx.conf` on the Proxmox node to set persistent defaults:
 
 ```toml
-exclude  = [100, 999]   # VMIDs to always skip
-no_start = false        # never auto-start stopped containers
+exclude     = [100, 999]   # VMIDs to always skip
+no_start    = false        # never auto-start stopped containers
+concurrency = 5            # max containers at once (0 = unlimited)
 ```
 
 CLI flags always override the config file.
