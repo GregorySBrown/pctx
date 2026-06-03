@@ -1,6 +1,6 @@
 # pctx
 
-Run commands across all LXC containers on a Proxmox node — in parallel, with a live terminal dashboard.
+Run commands across all LXC containers on a Proxmox node (or cluster) — in parallel, with a live terminal dashboard.
 
 ```
 pctx --update
@@ -35,7 +35,8 @@ pctx — 6 containers   ✓ 2   ✗ 1   ● 3
 - **Live dashboard** — color-coded status table updates in real-time as output streams in
 - **Smart `--update`** — detects each container's OS and runs the right no-cache update command automatically
 - **Auto start/stop** — boots stopped containers to run the command, then shuts them back down
-- **Interactive failure handling** — skip, retry, or abort all when a container fails
+- **Interactive watcher** — multi-select containers, scroll their logs, start/stop them, open shells, and run ad-hoc commands without ever leaving the TUI
+- **Cluster-aware** — automatically detects Proxmox cluster nodes and reaches every container via SSH, no extra flag
 - **Filter by OS** — target only alpine, debian, ubuntu, etc. with `--group`
 - **Exclude containers** — skip specific VMIDs with `--exclude`
 - **Config file** — set persistent defaults in `/etc/pctx.conf`
@@ -61,6 +62,60 @@ The binary is statically compiled. Copy it once, run it anywhere.
 pctx [flags] [command]
 ```
 
+### Interactive watcher
+
+Run `pctx` with no arguments to open the interactive watcher. Logs from every
+running container stream live into the table, and you can act on any of them
+without leaving:
+
+```
+pctx — 4 containers   3 streaming   ✓ 2
+╭─────────────────────────────────────────────────────────────────────╮
+│    VMID    Name              OS        Status      Output           │
+│  ────────────────────────────────────────────────────────────────── │
+│▶ ✓ 100     nginx             debian    ● running   "GET / 200 OK"   │
+│  ✓ 101     redis             debian    ● running   ready to accept… │
+│    102     app               alpine    ⟳ starting                   │
+│    103     db                ubuntu    ○ stopped                    │
+╰─────────────────────────────────────────────────────────────────────╯
+  ↑↓/jk navigate   enter shell   space mark   a mark all   c run on marked
+  l logs   t start/stop   r refresh   q quit
+```
+
+Key bindings:
+
+| Key | Action |
+|-----|--------|
+| `↑` `↓` / `j` `k` | Move cursor |
+| `g` / `G` | Jump to top / bottom |
+| `Enter` / `s` | Open a shell into the selected container |
+| `Space` | Mark / unmark the selected container |
+| `a` | Mark all (or clear all if everything is already marked) |
+| `c` | Run an ad-hoc command on every marked container |
+| `l` | Open the full scrollable log view for the selected container |
+| `t` | Start a stopped container, or stop a running one (async) |
+| `r` | Re-run discovery (pick up newly created/deleted containers) |
+| `q` / `Esc` | Quit |
+
+In the **log view** (`l`), use `↑↓` / `j k` to scroll one line, `PgUp` / `PgDn`
+for a page, `G` to follow the tail, `g` to jump to the oldest buffered line, and
+`Esc` to return to the table.
+
+When you exit a shell you're brought back to the watcher — no need to re-run
+pctx. Stopped containers you started for a shell are automatically shut back
+down when the shell exits.
+
+### Cluster support
+
+`pctx` calls `pvesh get /cluster/resources` to discover containers across every
+node in the cluster. Local containers run via `pct exec` / `pct enter`; remote
+ones go through `ssh <node> pct …`, which works out of the box on Proxmox
+clusters because nodes already have passwordless SSH between each other. If
+containers span more than one node, a **Node** column appears in the table.
+
+On a standalone (non-clustered) node it falls back to `pct list` and behaves
+exactly as before. No flag, no config.
+
 ### Update all containers
 
 ```bash
@@ -72,8 +127,8 @@ Runs the appropriate no-cache update command for each container's OS:
 | OS | Command |
 |----|---------|
 | Alpine | `apk update && apk upgrade && rm -rf /var/cache/apk/*` |
-| Debian / Ubuntu | `apt-get update && apt-get upgrade -y && apt-get clean && rm -rf /var/lib/apt/lists/*` |
-| Fedora / CentOS / Rocky | `dnf upgrade -y && dnf clean all` |
+| Debian / Ubuntu | `DEBIAN_FRONTEND=noninteractive apt-get update && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y && apt-get clean && rm -rf /var/lib/apt/lists/*` |
+| Fedora / CentOS / Rocky | `dnf upgrade -y --assumeyes --setopt=strict=0 && dnf clean all` |
 | Arch | `pacman -Syu --noconfirm && pacman -Sc --noconfirm` |
 
 ### Custom command
@@ -82,6 +137,12 @@ Runs the appropriate no-cache update command for each container's OS:
 pctx "systemctl restart nginx"
 pctx "echo hello from $(hostname)"
 ```
+
+### Run on a marked subset (interactive)
+
+Open the watcher, press `Space` to mark the containers you want, then `c` and
+type the command. The dashboard runs against only those containers, with the
+same failure prompts and live output you get from `--update`.
 
 ### Filter and exclude
 
@@ -138,8 +199,9 @@ CLI flags always override the config file.
 
 ## Requirements
 
-- Proxmox VE (runs directly on the node)
+- Proxmox VE (runs directly on a node)
 - `pct` in PATH (standard on any Proxmox node)
+- For cluster mode: `pvesh` in PATH and SSH between cluster members (Proxmox sets this up automatically)
 - No other dependencies on the node itself
 
 ## License
